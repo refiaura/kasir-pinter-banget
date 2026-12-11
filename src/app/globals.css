@@ -7,3 +7,17 @@
 body {
   @apply bg-zinc-50 text-zinc-900 antialiased dark:bg-zinc-950 dark:text-zinc-50;
 }
+
+/* Cetak struk 58mm: hanya area struk yang tercetak. */
+@media print {
+  .no-print {
+    display: none !important;
+  }
+  body {
+    background: white !important;
+  }
+  .receipt {
+    box-shadow: none !important;
+    margin: 0 !important;
+  }
+}

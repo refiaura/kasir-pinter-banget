@@ -2,6 +2,8 @@ import Link from "next/link";
 import { redirect } from "next/navigation";
 import { AppShell } from "@/components/app-shell";
 import { countProducts, listLowStockProducts } from "@/lib/catalog/service";
+import { StoreSettingsCard } from "@/components/store-settings";
+import { getStoreSettings } from "@/lib/pos/service";
 import { getDb } from "@/lib/db/client";
 import { currentUser } from "@/lib/http";
 
@@ -11,9 +13,10 @@ export default async function DashboardPage() {
   const user = await currentUser();
   if (!user) redirect("/masuk");
   const db = await getDb();
-  const [productCount, lowStock] = await Promise.all([
+  const [productCount, lowStock, settings] = await Promise.all([
     countProducts(db, user),
     user.role === "owner" ? listLowStockProducts(db, user, 10) : Promise.resolve([]),
+    user.role === "owner" ? getStoreSettings(db, user) : Promise.resolve(null),
   ]);
   return (
     <AppShell user={user}>
@@ -35,8 +38,15 @@ export default async function DashboardPage() {
         <div className="rounded-2xl border border-zinc-200 bg-white p-6 dark:border-zinc-800 dark:bg-zinc-900">
           <p className="text-sm text-zinc-600 dark:text-zinc-400">Penjualan</p>
           <p className="mt-2 max-w-prose text-sm text-zinc-600 dark:text-zinc-400">
-            Layar kasir, shift, dan ringkasan omzet hadir pada fase berikutnya.
+            Buka shift dan berjualan tunai, QRIS, transfer, atau split. Ringkasan omzet hadir
+            pada fase laporan.
           </p>
+          <Link
+            href="/kasir"
+            className="mt-2 inline-flex min-h-11 items-center font-semibold text-emerald-700 underline dark:text-emerald-400"
+          >
+            Buka layar kasir
+          </Link>
         </div>
       </section>
 
@@ -77,6 +87,8 @@ export default async function DashboardPage() {
         </section>
       )}
 
+      {settings && <StoreSettingsCard initial={settings} />}
+
       {user.role === "owner" && (
         <section className="mt-6 rounded-2xl border border-dashed border-zinc-300 bg-white p-6 dark:border-zinc-700 dark:bg-zinc-900">
           <h2 className="font-semibold">Langkah berikutnya</h2>
@@ -92,7 +104,7 @@ export default async function DashboardPage() {
               .
             </li>
             <li>Siapkan kategori, produk, dan stok di menu Produk.</li>
-            <li>Buka shift dan mulai berjualan (Fase 3).</li>
+            <li>Buka shift di menu Kasir dan mulai berjualan.</li>
           </ol>
         </section>
       )}

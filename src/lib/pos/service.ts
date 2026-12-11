@@ -12,7 +12,6 @@ import {
   cashMovements,
   payments,
   products,
-  receiptCounters,
   saleItems,
   sales,
   shifts,
