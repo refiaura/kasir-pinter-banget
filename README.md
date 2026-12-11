@@ -6,9 +6,10 @@ cepat di HP Android murah maupun laptop, tetap bisa berjualan saat internet putu
 - **Stack:** React + Next.js (App Router), Cloudflare Workers via OpenNext,
   Cloudflare D1 (Drizzle ORM), Cloudflare R2
 - **Autentikasi:** login akun email/username + password untuk pemilik dan kasir. Tanpa PIN.
-- **Status:** Fase 1 (fondasi & auth) selesai — daftar pemilik + buat toko,
-  login/logout, kelola akun kasir, isolasi tenant, CI. Berhenti di gerbang
-  fase; Fase 2 (produk & stok) menunggu persetujuan.
+- **Status:** Fase 2 (produk & stok) selesai — kategori/produk CRUD
+  hapus-lembut, foto R2, pencarian toleran typo, mutasi stok tercatat,
+  stok menipis di dashboard, seed katalog contoh. Berhenti di gerbang
+  fase; Fase 3 (kasir & shift) menunggu persetujuan.
 
 Dokumen produk (sumber kebenaran): [docs/PRD.md](docs/PRD.md) ·
 Keputusan teknis: [docs/DECISIONS.md](docs/DECISIONS.md)
@@ -25,7 +26,10 @@ pnpm dev                # http://localhost:3000
 
 Buka `http://localhost:3000/daftar`, buat toko sebagai pemilik, lalu buat
 akun kasir di menu **Pengguna**. Kasir masuk lewat `/masuk` dengan
-username + password-nya.
+username + password-nya. Katalog dikelola di menu **Produk**: tambah
+produk manual atau isi katalog contoh (kelontong/kedai/bangunan) saat
+katalog masih kosong; stok masuk & penyesuaian dicatat dari tombol
+**Stok** di tiap produk.
 
 Menjalankan persis seperti runtime Workers (build OpenNext + Wrangler lokal):
 
@@ -38,7 +42,7 @@ pnpm preview
 ```bash
 pnpm lint
 pnpm typecheck
-pnpm test    # Vitest: auth, rate limit, isolasi tenant (D1 shim lokal)
+pnpm test    # Vitest: auth + katalog/stok/seed/foto (D1 shim lokal)
 pnpm build
 ```
 

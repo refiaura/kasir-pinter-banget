@@ -48,3 +48,30 @@ belum terautentikasi ke akun Cloudflare pemilik, jadi tidak ada deploy dan
   generik yang sama seperti password salah.
 - `store_id` dan peran selalu dari sesi server (FR-6); test isolasi tenant
   membuktikan pemilik toko lain tidak bisa melihat/mengubah kasir toko ini.
+
+## D-11 (11 Des 2026, Fase 2): Pencarian produk fuzzy tanpa FTS5
+
+Pencarian toleran salah ketik (FR-8) tidak memakai FTS5 trigram D1.
+Nama produk disimpan ternormalisasi (`name_normalized`); kandidat katalog
+toko diambil dari D1 (tersaring kategori/stok menipis di SQL) lalu diberi
+skor di aplikasi: barcode persis > nama persis > awalan > substring >
+kemiripan trigram Dice per kata (ambang 0,35, menangkap huruf tertukar
+seperti "indomei" -> "Indomie"). Alasan: portabel persis sama di D1 asli
+dan shim test, perilaku typo terukur, dan katalog UMKM kecil. Bukti:
+test katalog 300 produk, cari "indomi" 13–43 ms di sandbox (target
+< 100 ms); demo workerd lokal "indomei" menemukan kedua produk Indomie.
+Tinjau ulang (FTS5/indeks trigram) bila katalog per toko melewati
+puluhan ribu produk.
+
+## D-12 (11 Des 2026, Fase 2): Foto produk R2 terproteksi sesi
+
+Foto diunggah ke bucket R2 `PHOTOS` dengan kunci
+`stores/{storeId}/products/{uuid}.{ext}`; klien mengompres jadi WebP
+maks 800px, server memvalidasi magic bytes (JPG/PNG/WebP) dan ukuran
+maks 2 MB (413/415 sesuai kontrak API). Gagal unggah tidak menggagalkan
+simpan produk (US-004). Foto diserve lewat `GET /api/photos/...` yang
+wajib login dan menolak kunci milik toko lain (404), bukan URL publik
+R2 — isolasi tenant berlaku juga untuk foto. Terbukti di workerd lokal
+(unggah 201, serve 200 image/png, tanpa login 401). Ambang stok
+menipis: stok <= ambang ditandai menipis (FR-10). Mutasi stok adalah
+satu-satunya jalan mengubah stok; edit produk tidak menyentuh stok.
