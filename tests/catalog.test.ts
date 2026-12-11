@@ -121,8 +121,8 @@ describe("US-004 kategori & produk CRUD", () => {
     await deleteCategory(db, owner, category.id, T0 + 1);
     expect(await listCategories(db, owner)).toHaveLength(0);
     const listed = await listProducts(db, owner, {});
-    expect(listed.products[0].id).toBe(product.id);
-    expect(listed.products[0].categoryId).toBeNull();
+    expect(listed.products[0]?.id).toBe(product.id);
+    expect(listed.products[0]?.categoryId).toBeNull();
   });
 
   it("isolasi tenant: toko lain tidak melihat/mengubah produk & kategori toko ini", async () => {
@@ -247,7 +247,7 @@ describe("FR-8 pencarian toleran typo, saring, paginasi", () => {
     expect(page1.products).toHaveLength(10);
     const page3 = await listProducts(db, owner, { categoryId: minuman.id, page: 3, pageSize: 10 });
     expect(page3.products).toHaveLength(10);
-    expect(page3.products[0].name).not.toBe(page1.products[0].name);
+    expect(page3.products[0]?.name).not.toBe(page1.products[0]?.name);
 
     const low = await listProducts(db, owner, { lowStockOnly: true });
     expect(low.total).toBe(4); // 3 minuman + beras
@@ -319,7 +319,7 @@ describe("US-005 mutasi stok & stok menipis", () => {
     );
     const low = await listLowStockProducts(db, owner);
     expect(low.map((p) => p.name)).toEqual(["Gula 1 kg"]);
-    expect(low[0].isLowStock).toBe(true);
+    expect(low[0]?.isLowStock).toBe(true);
   });
 });
 
@@ -330,7 +330,7 @@ describe("US-006 seed katalog contoh", () => {
     expect(result.categories).toBeGreaterThanOrEqual(3);
     const listed = await listProducts(db, owner, { q: "indomi", pageSize: 50 });
     expect(listed.products.length).toBeGreaterThanOrEqual(2);
-    expect(listed.products[0].stock).toBeGreaterThan(0);
+    expect(listed.products[0]?.stock).toBeGreaterThan(0);
     // Stok seed tertelusur sebagai mutasi pembelian.
     const movements = await listStockMovements(db, owner, { limit: 200 });
     expect(movements.length).toBe(result.products);

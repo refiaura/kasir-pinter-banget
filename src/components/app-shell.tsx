@@ -20,6 +20,12 @@ export function AppShell({ user, children }: { user: SessionUser; children: Reac
           >
             Dashboard
           </Link>
+          <Link
+            href="/produk"
+            className="flex min-h-11 items-center rounded-lg px-3 py-2 font-medium hover:bg-zinc-100 dark:hover:bg-zinc-800"
+          >
+            Produk
+          </Link>
           {user.role === "owner" && (
             <Link
               href="/pengguna"
