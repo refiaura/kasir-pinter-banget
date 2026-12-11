@@ -1,7 +1,7 @@
 {
   "version": "6",
   "dialect": "sqlite",
-  "id": "444863aa-1885-436d-b3f2-51f147b21fe6",
+  "id": "48434217-5d50-415e-92b5-3c867a1b288f",
   "prevId": "9bd6cd8b-c515-4232-bfe1-721ab1e2577b",
   "tables": {
     "audit_logs": {
@@ -559,12 +559,7 @@
       },
       "compositePrimaryKeys": {},
       "uniqueConstraints": {},
-      "checkConstraints": {
-        "products_stock_nonnegative": {
-          "name": "products_stock_nonnegative",
-          "value": "\"products\".\"stock\" >= 0"
-        }
-      }
+      "checkConstraints": {}
     },
     "receipt_counters": {
       "name": "receipt_counters",

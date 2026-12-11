@@ -1,4 +1,4 @@
-import { check, index, integer, primaryKey, sqliteTable, text, uniqueIndex } from "drizzle-orm/sqlite-core";
+import { index, integer, primaryKey, sqliteTable, text, uniqueIndex } from "drizzle-orm/sqlite-core";
 import { sql } from "drizzle-orm";
 
 /**
@@ -130,9 +130,8 @@ export const products = sqliteTable(
     index("products_store_idx").on(t.storeId, t.deletedAt),
     index("products_store_category_idx").on(t.storeId, t.categoryId),
     index("products_store_barcode_idx").on(t.storeId, t.barcode),
-    // Penjaga terakhir anti stok minus: batch penjualan yang membuat stok
-    // negatif gagal seluruhnya (rollback), termasuk saat paralel (FR-16).
-    check("products_stock_nonnegative", sql`${t.stock} >= 0`),
+    // Penjaga anti stok minus berupa trigger di migrasi 0002 (bukan CHECK,
+    // supaya migrasi tidak me-rebuild tabel products yang dirujuk FK).
   ],
 );
 
