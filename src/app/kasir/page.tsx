@@ -22,7 +22,7 @@ export default async function KasirPage() {
     <AppShell user={user}>
       <h1 className="text-2xl font-bold">Kasir</h1>
       <p className="mt-1 text-sm text-zinc-600 dark:text-zinc-400">
-        Buka shift, ketuk produk, lalu bayar tunai, QRIS, transfer, atau split.
+        Buka shift, ketuk produk, lalu bayar tunai, QRIS, transfer, kasbon, atau split.
       </p>
       <div className="mt-6">
         <KasirManager

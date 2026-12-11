@@ -232,3 +232,11 @@ export async function getDashboardSummary(
     last7Days: report.daily,
   };
 }
+
+/** Rentang default laporan/riwayat: N hari terakhir sampai hari ini (Jakarta). */
+export function defaultJakartaRange(days: number, now = Date.now()): { from: string; to: string } {
+  return {
+    from: jakartaDate(now - (days - 1) * DAY_MS),
+    to: jakartaDate(now),
+  };
+}

@@ -2,7 +2,9 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import type { ListProductsResult, PublicCategory, PublicProduct } from "@/lib/catalog/service";
+import type { PublicCustomer } from "@/lib/customers/service";
 import type { PublicSale, PublicShift, StoreSettings } from "@/lib/pos/service";
+import { Receipt } from "./receipt";
 import { ErrorBox } from "./ui";
 
 const rupiah = new Intl.NumberFormat("id-ID", {
@@ -83,7 +85,7 @@ interface CartItem {
   qty: number;
 }
 
-type PayMode = "cash" | "qris" | "transfer" | "split";
+type PayMode = "cash" | "qris" | "transfer" | "kasbon" | "split";
 const DENOMINATIONS = [100000, 50000, 20000, 10000, 5000, 2000, 1000, 500, 200, 100];
 
 export function KasirManager({
@@ -236,7 +238,12 @@ export function KasirManager({
               onChange={(e) => setOpeningCash(Math.max(0, Math.floor(Number(e.target.value) || 0)))}
             />
           </div>
-          <button type="button" className={`${primaryBtn} w-full`} disabled={busy} onClick={openShift}>
+          <button
+            type="button"
+            className={`${primaryBtn} w-full`}
+            disabled={busy}
+            onClick={openShift}
+          >
             {busy ? "Membuka…" : "Buka shift"}
           </button>
         </div>
@@ -474,13 +481,14 @@ export function KasirManager({
           total={total}
           qrisPhotoUrl={settings.qrisPhotoUrl}
           onClose={() => setDialog(null)}
-          onPay={async (payments) => {
+          onPay={async (payments, customerId) => {
             const result = await api<{ sale: PublicSale }>("POST", "/api/sales", {
               clientTxnId: clientTxnId.current,
               items: cart.map((i) => ({ productId: i.productId, qty: i.qty })),
               discountIdr: discount,
               clientTotalIdr: total,
               payments,
+              customerId,
               approval: needsApproval
                 ? { identifier: approvalId, password: approvalPassword }
                 : null,
@@ -539,6 +547,7 @@ function PayDialog({
   onClose: () => void;
   onPay: (
     payments: { method: string; amountIdr: number; tenderedIdr?: number }[],
+    customerId: string | null,
   ) => Promise<void>;
 }) {
   const [mode, setMode] = useState<PayMode>("cash");
@@ -546,12 +555,23 @@ function PayDialog({
   const [splitCash, setSplitCash] = useState(0);
   const [splitQris, setSplitQris] = useState(0);
   const [splitTransfer, setSplitTransfer] = useState(0);
+  const [splitKasbon, setSplitKasbon] = useState(0);
+  const [customers, setCustomers] = useState<PublicCustomer[]>([]);
+  const [customerId, setCustomerId] = useState("");
   const [splitTendered, setSplitTendered] = useState(0);
   const [confirmed, setConfirmed] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  const splitTotal = splitCash + splitQris + splitTransfer;
+  const splitTotal = splitCash + splitQris + splitTransfer + splitKasbon;
+  const selectedCustomer = customers.find((c) => c.id === customerId) ?? null;
+
+  // Daftar pelanggan untuk kasbon: saldo tampil sebelum kasbon baru (US-012).
+  useEffect(() => {
+    api<{ customers: PublicCustomer[] }>("GET", "/api/customers")
+      .then((result) => setCustomers(result.customers))
+      .catch(() => setCustomers([]));
+  }, []);
   const splitDiff = total - splitTotal;
 
   async function submit() {
@@ -565,6 +585,12 @@ function PayDialog({
         return;
       }
       payments = [{ method: "cash", amountIdr: total, tenderedIdr: tendered }];
+    } else if (mode === "kasbon") {
+      if (!customerId) {
+        setError("Pilih pelanggan terdaftar dulu untuk penjualan kasbon.");
+        return;
+      }
+      payments = [{ method: "kasbon", amountIdr: total }];
     } else if (mode === "qris" || mode === "transfer") {
       if (!confirmed) {
         setError("Tandai dulu bahwa bukti pembayaran sudah dilihat.");
@@ -584,15 +610,20 @@ function PayDialog({
         setError(`Uang tunai diterima kurang ${fmt(splitCash - splitTendered)}.`);
         return;
       }
+      if (splitKasbon > 0 && !customerId) {
+        setError("Pilih pelanggan terdaftar dulu untuk bagian kasbon.");
+        return;
+      }
       payments = [
         { method: "cash", amountIdr: splitCash, tenderedIdr: splitTendered || splitCash },
         { method: "qris", amountIdr: splitQris },
         { method: "transfer", amountIdr: splitTransfer },
+        { method: "kasbon", amountIdr: splitKasbon },
       ].filter((p) => p.amountIdr > 0);
     }
     setBusy(true);
     try {
-      await onPay(payments);
+      await onPay(payments, mode === "kasbon" || splitKasbon > 0 ? customerId || null : null);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Pembayaran gagal. Coba lagi.");
     } finally {
@@ -604,6 +635,7 @@ function PayDialog({
     { id: "cash", label: "Tunai" },
     { id: "qris", label: "QRIS" },
     { id: "transfer", label: "Transfer" },
+    { id: "kasbon", label: "Kasbon" },
     { id: "split", label: "Split" },
   ];
 
@@ -611,7 +643,11 @@ function PayDialog({
     <Modal title={`Bayar ${fmt(total)}`} onClose={onClose}>
       <div className="space-y-4">
         <ErrorBox message={error} />
-        <div className="grid grid-cols-4 gap-2" role="tablist" aria-label="Metode pembayaran">
+        <div
+          className="grid grid-cols-3 gap-2 sm:grid-cols-5"
+          role="tablist"
+          aria-label="Metode pembayaran"
+        >
           {modes.map((m) => (
             <button
               key={m.id}
@@ -655,7 +691,9 @@ function PayDialog({
             </div>
             <p className="mt-2 text-sm">
               {tendered >= total ? (
-                <>Kembalian: <strong>{fmt(tendered - total)}</strong></>
+                <>
+                  Kembalian: <strong>{fmt(tendered - total)}</strong>
+                </>
               ) : (
                 <span className="text-red-700 dark:text-red-300">
                   Kurang {fmt(total - tendered)}
@@ -704,6 +742,52 @@ function PayDialog({
           </label>
         )}
 
+        {(mode === "kasbon" || (mode === "split" && splitKasbon > 0)) && (
+          <div>
+            <label htmlFor="kasbon-customer" className={labelClass}>
+              Pelanggan kasbon (wajib)
+            </label>
+            {customers.length === 0 ? (
+              <p className="text-sm text-zinc-600 dark:text-zinc-400">
+                Belum ada pelanggan terdaftar. Tambahkan dulu di menu{" "}
+                <a
+                  href="/pelanggan"
+                  className="font-semibold text-emerald-700 underline dark:text-emerald-400"
+                >
+                  Pelanggan
+                </a>
+                , lalu kembali ke kasir (keranjang tersimpan).
+              </p>
+            ) : (
+              <>
+                <select
+                  id="kasbon-customer"
+                  className={inputClass}
+                  value={customerId}
+                  onChange={(e) => setCustomerId(e.target.value)}
+                >
+                  <option value="">Pilih pelanggan…</option>
+                  {customers.map((c) => (
+                    <option key={c.id} value={c.id}>
+                      {c.name} — saldo kasbon {fmt(c.balanceIdr)}
+                    </option>
+                  ))}
+                </select>
+                {selectedCustomer && (
+                  <p className="mt-2 text-sm">
+                    Saldo kasbon {selectedCustomer.name} saat ini{" "}
+                    <strong>{fmt(selectedCustomer.balanceIdr)}</strong>, sesudah transaksi ini{" "}
+                    <strong>
+                      {fmt(selectedCustomer.balanceIdr + (mode === "kasbon" ? total : splitKasbon))}
+                    </strong>
+                    .
+                  </p>
+                )}
+              </>
+            )}
+          </div>
+        )}
+
         {mode === "split" && (
           <div className="space-y-3">
             {(
@@ -711,6 +795,7 @@ function PayDialog({
                 ["Tunai (Rp)", splitCash, setSplitCash],
                 ["QRIS (Rp)", splitQris, setSplitQris],
                 ["Transfer (Rp)", splitTransfer, setSplitTransfer],
+                ["Kasbon (Rp)", splitKasbon, setSplitKasbon],
                 ["Uang tunai diterima (Rp)", splitTendered, setSplitTendered],
               ] as const
             ).map(([label, value, setter]) => (
@@ -722,9 +807,7 @@ function PayDialog({
                   inputMode="numeric"
                   className={inputClass}
                   value={value || ""}
-                  onChange={(e) =>
-                    setter(Math.max(0, Math.floor(Number(e.target.value) || 0)))
-                  }
+                  onChange={(e) => setter(Math.max(0, Math.floor(Number(e.target.value) || 0)))}
                 />
               </div>
             ))}
@@ -862,8 +945,8 @@ function CloseShiftDialog({
       <div className="space-y-3">
         <ErrorBox message={error} />
         <p className="text-sm">
-          Kas yang diharapkan: <strong>{fmt(shift.expectedCashIdr)}</strong>. Hitung uang fisik
-          per pecahan:
+          Kas yang diharapkan: <strong>{fmt(shift.expectedCashIdr)}</strong>. Hitung uang fisik per
+          pecahan:
         </p>
         <div className="grid grid-cols-2 gap-3">
           {DENOMINATIONS.map((denom) => (
@@ -915,105 +998,5 @@ function CloseShiftDialog({
         </button>
       </div>
     </Modal>
-  );
-}
-
-function Receipt({ sale, onClose }: { sale: PublicSale; onClose: () => void }) {
-  const when = new Intl.DateTimeFormat("id-ID", {
-    timeZone: "Asia/Jakarta",
-    dateStyle: "medium",
-    timeStyle: "short",
-  }).format(new Date(sale.createdAt));
-  const methodLabel: Record<string, string> = {
-    cash: "Tunai",
-    qris: "QRIS",
-    transfer: "Transfer",
-    kasbon: "Kasbon",
-  };
-  const waText = [
-    `Struk ${sale.storeName}`,
-    sale.receiptNo,
-    ...sale.items.map((i) => `${i.productName} x${i.qty} = ${fmt(i.lineTotalIdr)}`),
-    ...(sale.discountIdr > 0 ? [`Diskon: -${fmt(sale.discountIdr)}`] : []),
-    `Total: ${fmt(sale.totalIdr)}`,
-    ...sale.payments.map((p) => `${methodLabel[p.method]}: ${fmt(p.amountIdr)}`),
-    ...(sale.changeIdr > 0 ? [`Kembalian: ${fmt(sale.changeIdr)}`] : []),
-    "Terima kasih!",
-  ].join("\n");
-  return (
-    <section aria-label="Struk" className="mx-auto mt-6 max-w-sm">
-      <div className="receipt mx-auto w-[58mm] max-w-full bg-white p-3 font-mono text-[12px] leading-relaxed text-black shadow">
-        <p className="text-center text-sm font-bold">{sale.storeName}</p>
-        <p className="text-center">{sale.receiptNo}</p>
-        <p className="text-center">
-          {when} · Kasir {sale.cashierName}
-        </p>
-        <hr className="my-2 border-dashed border-black" />
-        {sale.items.map((item, idx) => (
-          <div key={idx}>
-            <p>{item.productName}</p>
-            <p className="flex justify-between">
-              <span>
-                {item.qty} x {fmt(item.priceIdr)}
-              </span>
-              <span>{fmt(item.lineTotalIdr)}</span>
-            </p>
-          </div>
-        ))}
-        <hr className="my-2 border-dashed border-black" />
-        <p className="flex justify-between">
-          <span>Subtotal</span>
-          <span>{fmt(sale.subtotalIdr)}</span>
-        </p>
-        {sale.discountIdr > 0 && (
-          <p className="flex justify-between">
-            <span>Diskon</span>
-            <span>-{fmt(sale.discountIdr)}</span>
-          </p>
-        )}
-        <p className="flex justify-between font-bold">
-          <span>Total</span>
-          <span>{fmt(sale.totalIdr)}</span>
-        </p>
-        {sale.payments.map((p, idx) => (
-          <div key={idx}>
-            <p className="flex justify-between">
-              <span>{methodLabel[p.method]}</span>
-              <span>{fmt(p.amountIdr)}</span>
-            </p>
-            {p.tenderedIdr !== null && p.tenderedIdr > p.amountIdr && (
-              <p className="flex justify-between">
-                <span>Diterima</span>
-                <span>{fmt(p.tenderedIdr)}</span>
-              </p>
-            )}
-          </div>
-        ))}
-        {sale.changeIdr > 0 && (
-          <p className="flex justify-between">
-            <span>Kembalian</span>
-            <span>{fmt(sale.changeIdr)}</span>
-          </p>
-        )}
-        <hr className="my-2 border-dashed border-black" />
-        <p className="text-center">Terima kasih!</p>
-      </div>
-      <div className="no-print mt-4 flex flex-wrap justify-center gap-2">
-        <button type="button" className={primaryBtn} onClick={() => window.print()}>
-          Cetak struk
-        </button>
-        <a
-          className={`${ghostBtn} inline-flex items-center`}
-          href={`https://wa.me/?text=${encodeURIComponent(waText)}`}
-          target="_blank"
-          rel="noreferrer"
-        >
-          Kirim via WhatsApp
-        </a>
-        <button type="button" className={ghostBtn} onClick={onClose}>
-          Transaksi baru
-        </button>
-      </div>
-    </section>
   );
 }

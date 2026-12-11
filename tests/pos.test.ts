@@ -1,11 +1,5 @@
 import { beforeEach, describe, expect, it } from "vitest";
-import {
-  createCashier,
-  login,
-  registerOwner,
-  type Db,
-  type SessionUser,
-} from "@/lib/auth/service";
+import { createCashier, login, registerOwner, type Db, type SessionUser } from "@/lib/auth/service";
 import { createProduct, getProduct, listStockMovements } from "@/lib/catalog/service";
 import {
   closeShift,
@@ -30,7 +24,12 @@ beforeEach(async () => {
   owner = (
     await registerOwner(
       db,
-      { storeName: "Warung Berkah", name: "Refi", email: "pemilik@toko.id", password: "password-pemilik" },
+      {
+        storeName: "Warung Berkah",
+        name: "Refi",
+        email: "pemilik@toko.id",
+        password: "password-pemilik",
+      },
       T0,
     )
   ).user;
@@ -170,7 +169,7 @@ describe("US-009/US-010 penjualan & pembayaran", () => {
     expect((await getProduct(db, owner, productId)).stock).toBe(10);
   });
 
-  it("split harus persis total; QRIS+transfer tercatat; kasbon ditolak Fase 3", async () => {
+  it("split harus persis total; QRIS+transfer tercatat; kasbon tanpa pelanggan ditolak", async () => {
     await openCashierShift();
     await expect(
       createSale(

@@ -13,7 +13,7 @@ export function AppShell({ user, children }: { user: SessionUser; children: Reac
             {user.name} · {user.role === "owner" ? "Pemilik" : "Kasir"}
           </p>
         </div>
-        <nav className="flex items-center gap-2" aria-label="Utama">
+        <nav className="flex flex-wrap items-center gap-2" aria-label="Utama">
           <Link
             href="/dashboard"
             className="flex min-h-11 items-center rounded-lg px-3 py-2 font-medium hover:bg-zinc-100 dark:hover:bg-zinc-800"
@@ -32,6 +32,26 @@ export function AppShell({ user, children }: { user: SessionUser; children: Reac
           >
             Produk
           </Link>
+          <Link
+            href="/pelanggan"
+            className="flex min-h-11 items-center rounded-lg px-3 py-2 font-medium hover:bg-zinc-100 dark:hover:bg-zinc-800"
+          >
+            Pelanggan
+          </Link>
+          <Link
+            href="/riwayat"
+            className="flex min-h-11 items-center rounded-lg px-3 py-2 font-medium hover:bg-zinc-100 dark:hover:bg-zinc-800"
+          >
+            Riwayat
+          </Link>
+          {user.role === "owner" && (
+            <Link
+              href="/laporan"
+              className="flex min-h-11 items-center rounded-lg px-3 py-2 font-medium hover:bg-zinc-100 dark:hover:bg-zinc-800"
+            >
+              Laporan
+            </Link>
+          )}
           {user.role === "owner" && (
             <Link
               href="/pengguna"
