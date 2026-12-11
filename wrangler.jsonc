@@ -1,0 +1,29 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "kasir-pinter-banget",
+  "main": ".open-next/worker.js",
+  "compatibility_date": "2026-12-01",
+  "compatibility_flags": ["nodejs_compat", "global_fetch_strictly_public"],
+  "assets": {
+    "directory": ".open-next/assets",
+    "binding": "ASSETS"
+  },
+  "observability": { "enabled": true },
+  "d1_databases": [
+    {
+      "binding": "DB",
+      "database_name": "kasir-pinter-banget",
+      // Placeholder untuk pengembangan lokal. Setelah `wrangler d1 create
+      // kasir-pinter-banget` di akun Cloudflare pemilik, ganti dengan
+      // database_id asli sebelum deploy/migrasi remote.
+      "database_id": "00000000-0000-0000-0000-000000000000",
+      "migrations_dir": "migrations"
+    }
+  ],
+  "r2_buckets": [
+    {
+      "binding": "PHOTOS",
+      "bucket_name": "kasir-pinter-banget-photos"
+    }
+  ]
+}
