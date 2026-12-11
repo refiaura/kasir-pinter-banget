@@ -6,12 +6,13 @@ cepat di HP Android murah maupun laptop, tetap bisa berjualan saat internet putu
 - **Stack:** React + Next.js (App Router), Cloudflare Workers via OpenNext,
   Cloudflare D1 (Drizzle ORM), Cloudflare R2
 - **Autentikasi:** login akun email/username + password untuk pemilik dan kasir. Tanpa PIN.
-- **Status:** Fase 3 (kasir & shift) selesai — buka/tutup shift dengan
-  hitung pecahan, kas masuk/keluar, layar kasir + keranjang tersimpan
-  lokal, bayar tunai/QRIS manual/transfer/split, diskon berbatas izin
-  kasir dengan persetujuan password pemilik, struk 58mm + WhatsApp,
-  penjualan atomik idempoten. Berhenti di gerbang fase; Fase 4
-  (kasbon & laporan) menunggu persetujuan.
+- **Status:** Fase 4 (kasbon & laporan) selesai — pelanggan + saldo
+  kasbon turunan entri, jual kasbon/split kasbon, pembayaran kasbon
+  sebagian masuk kas shift, pengingat WhatsApp, dashboard omzet hari ini
+  - grafik 7 hari + kasbon beredar, laporan pemilik (metode bayar,
+    produk terlaris, per kasir, harian), riwayat tersaring + cetak ulang
+    berpenanda, void penuh dengan persetujuan pemilik. Berhenti di gerbang
+    fase; Fase 5 (offline & perangkat) menunggu persetujuan.
 
 Dokumen produk (sumber kebenaran): [docs/PRD.md](docs/PRD.md) ·
 Keputusan teknis: [docs/DECISIONS.md](docs/DECISIONS.md)
@@ -32,7 +33,11 @@ username + password-nya. Katalog dikelola di menu **Produk**: tambah
 produk manual atau isi katalog contoh (kelontong/kedai/bangunan) saat
 katalog masih kosong; stok masuk & penyesuaian dicatat dari tombol
 **Stok** di tiap produk. Berjualan di menu **Kasir**: buka shift dengan
-modal awal, ketuk produk, bayar, lalu tutup shift dengan hitung pecahan.
+modal awal, ketuk produk, bayar (termasuk kasbon untuk pelanggan
+terdaftar), lalu tutup shift dengan hitung pecahan. Pelanggan, saldo
+kasbon, pembayaran kasbon, dan pengingat WhatsApp dikelola di menu
+**Pelanggan**; pemilik melihat omzet di **Dashboard**/**Laporan** dan
+semua transaksi di **Riwayat** (cetak ulang dan void dari detail).
 Pemilik mengatur batas diskon kasir dan foto QRIS toko di **Dashboard**.
 
 Menjalankan persis seperti runtime Workers (build OpenNext + Wrangler lokal):
@@ -46,7 +51,7 @@ pnpm preview
 ```bash
 pnpm lint
 pnpm typecheck
-pnpm test    # Vitest: auth + katalog + shift/penjualan/diskon (D1 shim lokal)
+pnpm test    # Vitest: auth + katalog + kasir + kasbon/laporan/void (D1 shim lokal)
 pnpm build
 ```
 

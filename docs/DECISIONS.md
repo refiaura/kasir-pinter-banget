@@ -119,3 +119,37 @@ satu-satunya jalan mengubah stok; edit produk tidak menyentuh stok.
   (matriks izin PRD); satu shift terbuka per akun ditegakkan indeks unik
   parsial. Kas diharapkan = modal + pembayaran tunai (bagian tunai saja
   pada split) + kas masuk − kas keluar.
+
+## D-15 (11 Des 2026, Fase 4): Kasbon, laporan, dan void
+
+- Saldo kasbon adalah **turunan entri** `kasbon_entries`
+  (charge − payment − void), tidak ada kolom saldo di `customers` yang
+  bisa drift. Entri `void` membalik charge penjualan yang di-void
+  (kamus data PRD menyebut charge/payment; void ditambah supaya
+  pembalikan tidak menyamar sebagai pembayaran pelanggan).
+- Split kasbon + metode lain **diizinkan**: bagian kasbon menjadi charge,
+  sisanya pembayaran biasa; pelanggan terdaftar wajib bila ada bagian
+  kasbon berapa pun. Di dialog bayar, saldo pelanggan tampil sebelum
+  kasbon baru ditambahkan (US-012).
+- Pembayaran kasbon **tunai wajib shift terbuka pelaku** dan dicatat
+  sebagai kas masuk di shift itu, supaya kas diharapkan saat tutup shift
+  cocok dengan laci. QRIS/transfer tidak butuh shift. Pembayaran melebihi
+  saldo ditolak 422; pelanggan bersaldo tidak bisa dihapus.
+- Nomor WhatsApp dinormalisasi ke format 62… (08…/8…/+62… diterima);
+  pengingat adalah tautan `wa.me` berpesan terisi nama, saldo, nama toko.
+- Void: pemilik langsung, kasir hanya transaksinya sendiri dengan
+  persetujuan email+password pemilik (D-13). Alasan wajib. Klaim status
+  void atomik (`UPDATE ... WHERE status='completed'`) mencegah stok
+  kembali dua kali pada void dobel bersamaan; kegagalan batch sesudah
+  klaim memulihkan status. Kas: shift asal masih terbuka → kas
+  diharapkan turun otomatis (ringkasan shift hanya menghitung penjualan
+  completed); shift asal sudah tutup → uang tunai dicatat kas keluar di
+  shift terbuka pelaku void bila ada, bila tidak ada hanya audit log yang
+  mencatat dan uang dikeluarkan pemilik di luar shift. Void kasbon yang
+  sudah dibayar sebagian ditolak 409 (refund sebagian di luar lingkup),
+  supaya saldo tidak negatif.
+- Laporan pemilik (kasir 403 di server) memakai batas hari Asia/Jakarta
+  (UTC+7 tetap) atas cap waktu UTC; omzet harian dikelompokkan dari
+  `receipt_date` Jakarta dan hari kosong tampil nol. Transaksi void
+  dikecualikan dari omzet/metode/produk/kasir dan dilaporkan terpisah.
+  Angka laporan dan riwayat berasal dari tabel yang sama.
