@@ -75,3 +75,47 @@ R2 — isolasi tenant berlaku juga untuk foto. Terbukti di workerd lokal
 (unggah 201, serve 200 image/png, tanpa login 401). Ambang stok
 menipis: stok <= ambang ditandai menipis (FR-10). Mutasi stok adalah
 satu-satunya jalan mengubah stok; edit produk tidak menyentuh stok.
+
+## D-13 (11 Des 2026, Fase 3): Diskon & persetujuan pemilik tanpa PIN
+
+- Batas diskon kasir adalah nominal rupiah per transaksi di pengaturan
+  toko (`stores.cashier_discount_limit_idr`, default Rp5.000), diubah
+  pemilik di Dashboard. Diskon di dalam batas langsung berlaku tercatat;
+  pemilik sendiri tidak dibatasi.
+- Diskon di atas batas: pemilik memasukkan email + password akunnya di
+  layar kasir. Password hanya diverifikasi (PBKDF2), tidak disimpan dan
+  tidak masuk log/audit; yang tercatat besaran diskon, kasir pemberi, dan
+  akun pemilik penyetuju (`sales.discount_approved_by` + audit
+  `sales.create`). Percobaan persetujuan gagal memakai rate limit akun
+  pemilik yang sama seperti login (5 gagal → kunci 5 menit), jadi password
+  pemilik tidak bisa ditebak lewat jalur ini. Alternatif pengajuan yang
+  disetujui dari perangkat pemilik ditunda: butuh notifikasi/antrean
+  persetujuan yang belum ada di MVP, dan kasir tidak boleh menunggu.
+- Foto QRIS toko disimpan di R2 (`stores.qris_photo_key`, unggah pemilik di
+  Dashboard) dan ditampilkan di dialog bayar QRIS; kasir menandai lunas
+  setelah melihat bukti (QRIS manual, D-6 PRD).
+
+## D-14 (11 Des 2026, Fase 3): Penjualan atomik & anti stok minus di D1
+
+- Satu penjualan = satu batch D1 (sale, sale_items, payments, pengurangan
+  stok, mutasi stok `sale`, audit). Gagal di tengah = semua batal.
+- Stok dikurangi `stock = stock - qty`; trigger
+  `products_stock_nonnegative_*` (migrasi 0002) RAISE(ABORT) bila hasil
+  negatif, membatalkan seluruh batch — penjualan paralel yang kalah
+  balapan stok tidak tercatat dan menerima 409. Trigger dipilih atas
+  CHECK karena CHECK memaksa rebuild tabel `products` yang dirujuk
+  foreign key dan migrasi gagal di database berisi data (terbukti di D1
+  lokal). `stock_after` mutasi dibaca via subquery sesudah pengurangan di
+  batch yang sama, jadi akurat walau paralel.
+- Idempoten: unik `(store_id, client_txn_id)`; pengiriman ulang
+  mengembalikan transaksi lama (200, `duplicate: true`), termasuk balapan
+  dua submit bersamaan (yang kalah membaca transaksi pemenang).
+- Nomor struk `INV-YYYYMMDD-NNNN` per toko per hari Asia/Jakarta dari
+  `receipt_counters` dengan upsert atomik satu statement; nomor bisa
+  berlubang bila batch penjualan sesudahnya gagal — diterima, nomor tidak
+  pernah dobel. Total selalu dihitung ulang server dari harga tersimpan;
+  total klien yang beda ditolak 422. Metode kasbon ditolak sampai Fase 4.
+- Pemilik boleh membuka shift dan bertransaksi atas akunnya sendiri
+  (matriks izin PRD); satu shift terbuka per akun ditegakkan indeks unik
+  parsial. Kas diharapkan = modal + pembayaran tunai (bagian tunai saja
+  pada split) + kas masuk − kas keluar.

@@ -6,10 +6,12 @@ cepat di HP Android murah maupun laptop, tetap bisa berjualan saat internet putu
 - **Stack:** React + Next.js (App Router), Cloudflare Workers via OpenNext,
   Cloudflare D1 (Drizzle ORM), Cloudflare R2
 - **Autentikasi:** login akun email/username + password untuk pemilik dan kasir. Tanpa PIN.
-- **Status:** Fase 2 (produk & stok) selesai — kategori/produk CRUD
-  hapus-lembut, foto R2, pencarian toleran typo, mutasi stok tercatat,
-  stok menipis di dashboard, seed katalog contoh. Berhenti di gerbang
-  fase; Fase 3 (kasir & shift) menunggu persetujuan.
+- **Status:** Fase 3 (kasir & shift) selesai — buka/tutup shift dengan
+  hitung pecahan, kas masuk/keluar, layar kasir + keranjang tersimpan
+  lokal, bayar tunai/QRIS manual/transfer/split, diskon berbatas izin
+  kasir dengan persetujuan password pemilik, struk 58mm + WhatsApp,
+  penjualan atomik idempoten. Berhenti di gerbang fase; Fase 4
+  (kasbon & laporan) menunggu persetujuan.
 
 Dokumen produk (sumber kebenaran): [docs/PRD.md](docs/PRD.md) ·
 Keputusan teknis: [docs/DECISIONS.md](docs/DECISIONS.md)
@@ -29,7 +31,9 @@ akun kasir di menu **Pengguna**. Kasir masuk lewat `/masuk` dengan
 username + password-nya. Katalog dikelola di menu **Produk**: tambah
 produk manual atau isi katalog contoh (kelontong/kedai/bangunan) saat
 katalog masih kosong; stok masuk & penyesuaian dicatat dari tombol
-**Stok** di tiap produk.
+**Stok** di tiap produk. Berjualan di menu **Kasir**: buka shift dengan
+modal awal, ketuk produk, bayar, lalu tutup shift dengan hitung pecahan.
+Pemilik mengatur batas diskon kasir dan foto QRIS toko di **Dashboard**.
 
 Menjalankan persis seperti runtime Workers (build OpenNext + Wrangler lokal):
 
@@ -42,7 +46,7 @@ pnpm preview
 ```bash
 pnpm lint
 pnpm typecheck
-pnpm test    # Vitest: auth + katalog/stok/seed/foto (D1 shim lokal)
+pnpm test    # Vitest: auth + katalog + shift/penjualan/diskon (D1 shim lokal)
 pnpm build
 ```
 
