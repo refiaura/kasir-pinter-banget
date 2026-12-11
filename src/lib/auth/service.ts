@@ -16,6 +16,8 @@ export class AuthError extends Error {
     public status: number,
     message: string,
     public retryAfterSeconds?: number,
+    /** Pesan validasi per kolom (mis. harga negatif), kunci = nama kolom. */
+    public fields?: Record<string, string>,
   ) {
     super(message);
   }
@@ -271,6 +273,11 @@ export async function logout(db: Db, token: string | undefined, now = Date.now()
     db.update(sessions).set({ revokedAt: now }).where(eq(sessions.id, id)),
     audit(db, session.storeId, session.userId, "auth.logout", null, now),
   ]);
+}
+
+export function requireLogin(user: SessionUser | null): SessionUser {
+  if (!user) throw new AuthError(401, "Silakan masuk terlebih dahulu.");
+  return user;
 }
 
 export function requireOwner(user: SessionUser | null): SessionUser {

@@ -9,6 +9,7 @@ export function jsonError(error: unknown): Response {
       {
         error: error.message,
         ...(error.retryAfterSeconds ? { retryAfterSeconds: error.retryAfterSeconds } : {}),
+        ...(error.fields ? { fields: error.fields } : {}),
       },
       { status: error.status },
     );
