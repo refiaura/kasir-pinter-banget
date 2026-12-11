@@ -1,4 +1,4 @@
-import { and, asc, desc, eq, inArray, isNull, sql } from "drizzle-orm";
+import { and, asc, desc, eq, gte, inArray, isNull, lt, sql } from "drizzle-orm";
 import {
   AuthError,
   LOCK_MS,
@@ -10,6 +10,8 @@ import { verifyPassword } from "@/lib/auth/password";
 import {
   auditLogs,
   cashMovements,
+  customers,
+  kasbonEntries,
   payments,
   products,
   saleItems,
@@ -28,7 +30,8 @@ import { photoUrlFor } from "@/lib/catalog/service";
  * Aturan tetap: store_id & peran dari sesi (FR-6), uang integer rupiah
  * (FR-35), total dihitung ulang server (FR-17), stok berkurang tepat
  * sekali dalam satu batch D1 (FR-16), idempoten client_txn_id.
- * Kasbon dan void adalah Fase 4: metode kasbon ditolak di sini.
+ * Fase 4 menambah kasbon (FR-21), riwayat tersaring (FR-25), dan void
+ * penuh (FR-26) di file yang sama supaya batch penjualan/void satu tempat.
  */
 
 function audit(
@@ -347,8 +350,7 @@ export async function closeShift(
   now = Date.now(),
 ): Promise<PublicShift> {
   const shift = await findOpenShift(db, user);
-  if (!shift)
-    throw new AuthError(409, "Tidak ada shift terbuka untuk ditutup. Buka shift dulu.");
+  if (!shift) throw new AuthError(409, "Tidak ada shift terbuka untuk ditutup. Buka shift dulu.");
   const fields: Record<string, string> = {};
   const denominations: Record<string, number> = {};
   let countedCashIdr = 0;
@@ -392,8 +394,7 @@ export async function closeShift(
     ),
   ]);
   const rows = await db.select().from(shifts).where(eq(shifts.id, shift.id)).limit(1);
-  if (!rows[0] || rows[0].status !== "closed")
-    throw new AuthError(409, "Shift sudah tertutup.");
+  if (!rows[0] || rows[0].status !== "closed") throw new AuthError(409, "Shift sudah tertutup.");
   return shiftSummary(db, rows[0]);
 }
 
@@ -416,6 +417,8 @@ export interface CreateSaleInput {
   discountIdr?: number;
   clientTotalIdr: number;
   payments: PaymentInput[];
+  /** Pelanggan kasbon (Fase 4); wajib bila ada pembayaran metode kasbon. */
+  customerId?: string | null;
   /** Persetujuan diskon di atas batas: kredensial akun pemilik (tanpa PIN). */
   approval?: { identifier: string; password: string } | null;
 }
@@ -439,7 +442,10 @@ export interface PublicSale {
   id: string;
   receiptNo: string;
   storeName: string;
+  cashierId: string;
   cashierName: string;
+  customerId: string | null;
+  customerName: string | null;
   shiftId: string;
   subtotalIdr: number;
   discountIdr: number;
@@ -447,6 +453,10 @@ export interface PublicSale {
   totalIdr: number;
   changeIdr: number;
   status: "completed" | "void";
+  voidedAt: number | null;
+  voidReason: string | null;
+  voidedByName: string | null;
+  voidApprovedByName: string | null;
   items: PublicSaleItem[];
   payments: PublicPayment[];
   createdAt: number;
@@ -467,24 +477,43 @@ async function saleDetail(
     .limit(1);
   const sale = saleRows[0];
   if (!sale) throw new AuthError(404, "Transaksi tidak ditemukan di toko ini.");
-  const [itemRows, paymentRows, storeRows, cashierRows, approverRows] = await Promise.all([
+  const nameOf = (userId: string | null) =>
+    userId
+      ? db.select({ name: users.name }).from(users).where(eq(users.id, userId)).limit(1)
+      : Promise.resolve([] as { name: string }[]);
+  const [
+    itemRows,
+    paymentRows,
+    storeRows,
+    cashierRows,
+    approverRows,
+    customerRows,
+    voiderRows,
+    voidApproverRows,
+  ] = await Promise.all([
     db.select().from(saleItems).where(eq(saleItems.saleId, sale.id)).orderBy(asc(saleItems.id)),
     db.select().from(payments).where(eq(payments.saleId, sale.id)).orderBy(asc(payments.id)),
     db.select({ name: stores.name }).from(stores).where(eq(stores.id, storeId)).limit(1),
     db.select({ name: users.name }).from(users).where(eq(users.id, sale.cashierId)).limit(1),
-    sale.discountApprovedBy
+    nameOf(sale.discountApprovedBy),
+    sale.customerId
       ? db
-          .select({ name: users.name })
-          .from(users)
-          .where(eq(users.id, sale.discountApprovedBy))
+          .select({ name: customers.name })
+          .from(customers)
+          .where(eq(customers.id, sale.customerId))
           .limit(1)
       : Promise.resolve([] as { name: string }[]),
+    nameOf(sale.voidedBy),
+    nameOf(sale.voidApprovedBy),
   ]);
   return {
     id: sale.id,
     receiptNo: sale.receiptNo,
     storeName: storeRows[0]?.name ?? "",
+    cashierId: sale.cashierId,
     cashierName: cashierRows[0]?.name ?? "",
+    customerId: sale.customerId,
+    customerName: customerRows[0]?.name ?? null,
     shiftId: sale.shiftId,
     subtotalIdr: sale.subtotalIdr,
     discountIdr: sale.discountIdr,
@@ -492,6 +521,10 @@ async function saleDetail(
     totalIdr: sale.totalIdr,
     changeIdr: paymentRows.reduce((sum, p) => sum + (p.changeIdr ?? 0), 0),
     status: sale.status,
+    voidedAt: sale.voidedAt,
+    voidReason: sale.voidReason,
+    voidedByName: voiderRows[0]?.name ?? null,
+    voidApprovedByName: voidApproverRows[0]?.name ?? null,
     items: itemRows.map((i) => ({
       productId: i.productId,
       productName: i.productName,
@@ -529,18 +562,21 @@ async function findSaleByClientTxn(
  * diverifikasi, tidak disimpan/dilog; percobaan gagal memakai rate limit
  * akun pemilik yang sama seperti login supaya tidak bisa ditebak.
  */
-async function verifyOwnerApproval(
+export async function verifyOwnerApproval(
   db: Db,
   user: SessionUser,
   approval: { identifier: string; password: string } | null | undefined,
   now: number,
+  purpose: "discount" | "void" = "discount",
 ): Promise<string> {
   const identifier = (approval?.identifier ?? "").trim().toLowerCase();
   const password = approval?.password ?? "";
   if (!identifier || !password)
     throw new AuthError(
       403,
-      "Diskon ini di atas batas izin kasir. Minta pemilik menyetujui dengan akunnya.",
+      purpose === "void"
+        ? "Void oleh kasir butuh persetujuan pemilik. Minta pemilik menyetujui dengan akunnya."
+        : "Diskon ini di atas batas izin kasir. Minta pemilik menyetujui dengan akunnya.",
     );
   const rows = await db
     .select()
@@ -571,7 +607,14 @@ async function verifyOwnerApproval(
         .update(users)
         .set({ failedLoginCount: lockedUntil ? 0 : failed, lockedUntil, updatedAt: now })
         .where(eq(users.id, owner.id)),
-      audit(db, user.storeId, user.id, "sales.discount_approval_failed", { ownerId: owner.id }, now),
+      audit(
+        db,
+        user.storeId,
+        user.id,
+        `sales.${purpose}_approval_failed`,
+        { ownerId: owner.id },
+        now,
+      ),
     ]);
     if (lockedUntil)
       throw new AuthError(
@@ -688,9 +731,7 @@ export async function createSale(
   // Pembayaran: gabung per metode, jumlah harus persis total (FR-19).
   const paymentByMethod = new Map<PaymentMethod, { amountIdr: number; tenderedIdr: number }>();
   for (const payment of input.payments ?? []) {
-    if (payment.method === "kasbon")
-      throw new AuthError(422, "Pembayaran kasbon belum tersedia di fase ini.");
-    if (!["cash", "qris", "transfer"].includes(payment.method))
+    if (!["cash", "qris", "transfer", "kasbon"].includes(payment.method))
       throw validationError({ payments: "Metode pembayaran tidak dikenal." });
     if (!isInt(payment.amountIdr) || payment.amountIdr < 0)
       throw validationError({ payments: "Jumlah pembayaran tidak boleh negatif." });
@@ -715,7 +756,8 @@ export async function createSale(
   const paymentRows = [...paymentByMethod.entries()]
     .filter(([, p]) => p.amountIdr > 0 || totalIdr === 0)
     .map(([method, p]) => {
-      if (method !== "cash") return { method, amountIdr: p.amountIdr, tenderedIdr: null, changeIdr: null };
+      if (method !== "cash")
+        return { method, amountIdr: p.amountIdr, tenderedIdr: null, changeIdr: null };
       const tenderedIdr = p.tenderedIdr > 0 ? p.tenderedIdr : p.amountIdr;
       if (tenderedIdr < p.amountIdr)
         throw new AuthError(
@@ -731,6 +773,38 @@ export async function createSale(
     })
     .filter((p) => p.amountIdr > 0);
 
+  // Kasbon wajib pelanggan terdaftar toko ini (FR-21); split kasbon +
+  // metode lain diizinkan, bagian kasbon menjadi saldo pelanggan (D-15).
+  const kasbonIdr = paymentRows
+    .filter((p) => p.method === "kasbon")
+    .reduce((sum, p) => sum + p.amountIdr, 0);
+  let customerId: string | null = null;
+  if (input.customerId || kasbonIdr > 0) {
+    if (!input.customerId)
+      throw new AuthError(
+        422,
+        "Penjualan kasbon wajib memilih pelanggan terdaftar. Pilih pelanggan dulu, atau tambahkan di menu Pelanggan.",
+        undefined,
+        { customerId: "Pilih pelanggan untuk kasbon." },
+      );
+    const customerRows = await db
+      .select({ id: customers.id })
+      .from(customers)
+      .where(
+        and(
+          eq(customers.id, input.customerId),
+          eq(customers.storeId, user.storeId),
+          isNull(customers.deletedAt),
+        ),
+      )
+      .limit(1);
+    if (!customerRows[0])
+      throw new AuthError(404, "Pelanggan tidak ditemukan di toko ini.", undefined, {
+        customerId: "Pelanggan tidak ditemukan di toko ini.",
+      });
+    customerId = customerRows[0].id;
+  }
+
   const saleId = crypto.randomUUID();
   const receiptNo = await nextReceiptNo(db, user.storeId, now);
   const statements: unknown[] = [
@@ -739,6 +813,7 @@ export async function createSale(
       storeId: user.storeId,
       shiftId: shift.id,
       cashierId: user.id,
+      customerId,
       clientTxnId,
       receiptNo,
       receiptDate: jakartaDate(now),
@@ -801,6 +876,23 @@ export async function createSale(
       }),
     );
   }
+  if (kasbonIdr > 0 && customerId) {
+    statements.push(
+      db.insert(kasbonEntries).values({
+        id: crypto.randomUUID(),
+        storeId: user.storeId,
+        customerId,
+        kind: "charge",
+        amountIdr: kasbonIdr,
+        saleId,
+        method: null,
+        shiftId: shift.id,
+        note: `Kasbon penjualan ${receiptNo}`,
+        actorId: user.id,
+        createdAt: now,
+      }),
+    );
+  }
   statements.push(
     audit(
       db,
@@ -814,6 +906,7 @@ export async function createSale(
         discountIdr,
         ...(discountApprovedBy ? { discountApprovedBy } : {}),
         methods: paymentRows.map((p) => p.method),
+        ...(customerId ? { customerId, kasbonIdr } : {}),
       },
       now,
     ),
@@ -846,21 +939,43 @@ export async function createSale(
   return saleDetail(db, user.storeId, saleId, false);
 }
 
-/** Riwayat ringkas: pemilik semua, kasir milik sendiri (matriks izin). */
+export interface ListSalesOptions {
+  limit?: number;
+  offset?: number;
+  /** Batas epoch ms inklusif/eksklusif (dari rentang tanggal Jakarta). */
+  fromMs?: number;
+  toMs?: number;
+  /** Pemilik boleh menyaring kasir; kasir selalu hanya milik sendiri. */
+  cashierId?: string;
+  method?: PaymentMethod;
+  status?: "completed" | "void";
+}
+
+/** Riwayat transaksi tersaring (FR-25): pemilik semua, kasir milik sendiri. */
 export async function listSales(
   db: Db,
   user: SessionUser,
-  options: { limit?: number } = {},
+  options: ListSalesOptions = {},
 ): Promise<PublicSale[]> {
   const limit = Math.min(100, Math.max(1, options.limit ?? 20));
+  const offset = Math.max(0, options.offset ?? 0);
   const conditions = [eq(sales.storeId, user.storeId)];
   if (user.role !== "owner") conditions.push(eq(sales.cashierId, user.id));
+  else if (options.cashierId) conditions.push(eq(sales.cashierId, options.cashierId));
+  if (options.fromMs !== undefined) conditions.push(gte(sales.createdAt, options.fromMs));
+  if (options.toMs !== undefined) conditions.push(lt(sales.createdAt, options.toMs));
+  if (options.status) conditions.push(eq(sales.status, options.status));
+  if (options.method)
+    conditions.push(
+      sql`exists (select 1 from payments where payments.sale_id = ${sales.id} and payments.method = ${options.method})`,
+    );
   const rows = await db
     .select({ id: sales.id })
     .from(sales)
     .where(and(...conditions))
-    .orderBy(desc(sales.createdAt))
-    .limit(limit);
+    .orderBy(desc(sales.createdAt), desc(sales.id))
+    .limit(limit)
+    .offset(offset);
   return Promise.all(rows.map((r) => saleDetail(db, user.storeId, r.id, false)));
 }
 
@@ -874,4 +989,193 @@ export async function getSale(db: Db, user: SessionUser, saleId: string): Promis
   if (user.role !== "owner" && rows[0]?.cashierId !== user.id)
     throw new AuthError(404, "Transaksi tidak ditemukan di toko ini.");
   return sale;
+}
+
+/* --------------------------------- Void --------------------------------- */
+
+export interface VoidSaleInput {
+  reason: string;
+  /** Persetujuan pemilik untuk pengajuan kasir (mekanisme D-13, tanpa PIN). */
+  approval?: { identifier: string; password: string } | null;
+}
+
+/**
+ * US-016 / FR-26: void penuh transaksi. Pemilik langsung; kasir mengajukan
+ * dengan persetujuan pemilik (D-13) dan hanya transaksi miliknya sendiri.
+ * Mengembalikan stok (mutasi kind void), membalik kasbon, menyesuaikan kas
+ * shift terbuka, audit log dengan alasan + penyetuju. Sudah void -> 409.
+ *
+ * Kas: bila shift asal masih terbuka, kas diharapkan turun otomatis karena
+ * ringkasan shift hanya menghitung penjualan completed. Bila shift asal
+ * sudah tutup (angkanya beku), uang tunai yang dikembalikan dicatat sebagai
+ * kas keluar di shift terbuka pelaku void bila ada; bila tidak ada, hanya
+ * audit yang mencatat dan pemilik mengeluarkan uang di luar shift (D-15).
+ */
+export async function voidSale(
+  db: Db,
+  user: SessionUser,
+  saleId: string,
+  input: VoidSaleInput,
+  now = Date.now(),
+): Promise<PublicSale> {
+  const reason = (input.reason ?? "").trim();
+  if (!reason) throw validationError({ reason: "Alasan void wajib diisi." });
+
+  const saleRows = await db
+    .select()
+    .from(sales)
+    .where(and(eq(sales.id, saleId), eq(sales.storeId, user.storeId)))
+    .limit(1);
+  const sale = saleRows[0];
+  if (!sale || (user.role !== "owner" && sale.cashierId !== user.id))
+    throw new AuthError(404, "Transaksi tidak ditemukan di toko ini.");
+  if (sale.status === "void")
+    throw new AuthError(409, `Transaksi ${sale.receiptNo} sudah di-void sebelumnya.`);
+
+  const approvedBy =
+    user.role === "owner"
+      ? user.id
+      : await verifyOwnerApproval(db, user, input.approval, now, "void");
+
+  const [itemRows, paymentRows, shiftRows, chargeRows] = await Promise.all([
+    db.select().from(saleItems).where(eq(saleItems.saleId, sale.id)),
+    db.select().from(payments).where(eq(payments.saleId, sale.id)),
+    db.select().from(shifts).where(eq(shifts.id, sale.shiftId)).limit(1),
+    db
+      .select()
+      .from(kasbonEntries)
+      .where(and(eq(kasbonEntries.saleId, sale.id), eq(kasbonEntries.kind, "charge"))),
+  ]);
+  const kasbonCharge = chargeRows.reduce((sum, e) => sum + e.amountIdr, 0);
+  if (kasbonCharge > 0 && sale.customerId) {
+    const balanceRows = await db
+      .select({
+        balance: sql<number>`coalesce(sum(case when ${kasbonEntries.kind} = 'charge' then ${kasbonEntries.amountIdr} else -${kasbonEntries.amountIdr} end), 0)`,
+      })
+      .from(kasbonEntries)
+      .where(
+        and(eq(kasbonEntries.storeId, user.storeId), eq(kasbonEntries.customerId, sale.customerId)),
+      );
+    const balance = Number(balanceRows[0]?.balance ?? 0);
+    if (balance < kasbonCharge)
+      throw new AuthError(
+        409,
+        "Kasbon transaksi ini sudah dibayar sebagian, jadi void penuh akan membuat saldo negatif. Selesaikan pengembalian pembayaran secara manual dulu (refund sebagian di luar lingkup).",
+      );
+  }
+
+  const cashIdr = paymentRows
+    .filter((p) => p.method === "cash")
+    .reduce((sum, p) => sum + p.amountIdr, 0);
+  const originShift = shiftRows[0] ?? null;
+  let cashAdjustmentShiftId: string | null = null;
+  if (cashIdr > 0 && originShift?.status === "closed") {
+    const actorShift = await findOpenShift(db, user);
+    if (actorShift) cashAdjustmentShiftId = actorShift.id;
+  }
+
+  // Klaim void dulu secara atomik: balapan void dobel, yang kalah tidak
+  // mengembalikan stok dua kali. Gagal sesudah klaim -> status dipulihkan.
+  const claimed = await db
+    .update(sales)
+    .set({
+      status: "void",
+      voidedAt: now,
+      voidReason: reason,
+      voidedBy: user.id,
+      voidApprovedBy: approvedBy,
+    })
+    .where(and(eq(sales.id, sale.id), eq(sales.status, "completed")))
+    .returning({ id: sales.id });
+  if (claimed.length === 0)
+    throw new AuthError(409, `Transaksi ${sale.receiptNo} sudah di-void sebelumnya.`);
+
+  const statements: unknown[] = [];
+  for (const item of itemRows) {
+    statements.push(
+      db
+        .update(products)
+        .set({ stock: sql`${products.stock} + ${item.qty}`, updatedAt: now })
+        .where(and(eq(products.id, item.productId), eq(products.storeId, user.storeId))),
+      db.insert(stockMovements).values({
+        id: crypto.randomUUID(),
+        storeId: user.storeId,
+        productId: item.productId,
+        kind: "void",
+        qtyDelta: item.qty,
+        stockAfter: sql`(select stock from products where id = ${item.productId})`,
+        costIdr: item.costIdr,
+        reason: `Void ${sale.receiptNo}: ${reason}`,
+        actorId: user.id,
+        createdAt: now,
+      }),
+    );
+  }
+  if (kasbonCharge > 0 && sale.customerId) {
+    statements.push(
+      db.insert(kasbonEntries).values({
+        id: crypto.randomUUID(),
+        storeId: user.storeId,
+        customerId: sale.customerId,
+        kind: "void",
+        amountIdr: kasbonCharge,
+        saleId: sale.id,
+        method: null,
+        shiftId: sale.shiftId,
+        note: `Void ${sale.receiptNo}: ${reason}`,
+        actorId: user.id,
+        createdAt: now,
+      }),
+    );
+  }
+  if (cashAdjustmentShiftId && cashIdr > 0) {
+    statements.push(
+      db.insert(cashMovements).values({
+        id: crypto.randomUUID(),
+        storeId: user.storeId,
+        shiftId: cashAdjustmentShiftId,
+        kind: "out",
+        amountIdr: cashIdr,
+        note: `Void ${sale.receiptNo} (shift asal sudah tutup): ${reason}`,
+        actorId: user.id,
+        createdAt: now,
+      }),
+    );
+  }
+  statements.push(
+    audit(
+      db,
+      user.storeId,
+      user.id,
+      "sales.void",
+      {
+        saleId: sale.id,
+        receiptNo: sale.receiptNo,
+        totalIdr: sale.totalIdr,
+        reason,
+        approvedBy,
+        kasbonReversedIdr: kasbonCharge,
+        cashIdr,
+        originShiftStatus: originShift?.status ?? null,
+        cashAdjustmentShiftId,
+      },
+      now,
+    ),
+  );
+  try {
+    await db.batch(statements as never);
+  } catch (error) {
+    await db
+      .update(sales)
+      .set({
+        status: "completed",
+        voidedAt: null,
+        voidReason: null,
+        voidedBy: null,
+        voidApprovedBy: null,
+      })
+      .where(eq(sales.id, sale.id));
+    throw error;
+  }
+  return saleDetail(db, user.storeId, sale.id, false);
 }

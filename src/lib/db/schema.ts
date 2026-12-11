@@ -1,4 +1,11 @@
-import { index, integer, primaryKey, sqliteTable, text, uniqueIndex } from "drizzle-orm/sqlite-core";
+import {
+  index,
+  integer,
+  primaryKey,
+  sqliteTable,
+  text,
+  uniqueIndex,
+} from "drizzle-orm/sqlite-core";
 import { sql } from "drizzle-orm";
 
 /**
@@ -173,6 +180,67 @@ export type Product = typeof products.$inferSelect;
 export type StockMovement = typeof stockMovements.$inferSelect;
 export type StockMovementKind = StockMovement["kind"];
 
+/** Skema Fase 4 (pelanggan & kasbon): FR-21..FR-23. Didefinisikan sebelum
+ * sales karena sales.customer_id merujuk ke customers. */
+
+export const customers = sqliteTable(
+  "customers",
+  {
+    id: text("id").primaryKey(),
+    storeId: text("store_id")
+      .notNull()
+      .references(() => stores.id),
+    name: text("name").notNull(),
+    /** Nomor WhatsApp ternormalisasi format internasional (62...), opsional. */
+    whatsapp: text("whatsapp"),
+    createdAt: integer("created_at").notNull(),
+    updatedAt: integer("updated_at").notNull(),
+    /** Hapus-lembut; hanya boleh bila saldo kasbon nol. */
+    deletedAt: integer("deleted_at"),
+  },
+  (t) => [index("customers_store_idx").on(t.storeId, t.deletedAt)],
+);
+
+export const kasbonEntries = sqliteTable(
+  "kasbon_entries",
+  {
+    id: text("id").primaryKey(),
+    storeId: text("store_id")
+      .notNull()
+      .references(() => stores.id),
+    customerId: text("customer_id")
+      .notNull()
+      .references(() => customers.id),
+    /**
+     * charge = kasbon baru dari penjualan, payment = pembayaran pelanggan,
+     * void = pembalikan kasbon karena transaksi di-void (FR-26).
+     * Saldo turunan: charge - payment - void, tidak pernah disimpan kolom.
+     */
+    kind: text("kind", { enum: ["charge", "payment", "void"] }).notNull(),
+    amountIdr: integer("amount_idr").notNull(),
+    /** Penjualan asal untuk charge/void; null untuk pembayaran. */
+    saleId: text("sale_id"),
+    /** Metode pembayaran kasbon (payment saja): cash/qris/transfer. */
+    method: text("method", { enum: ["cash", "qris", "transfer"] }),
+    /** Shift penerima kas tunai pembayaran kasbon, bila ada. */
+    shiftId: text("shift_id"),
+    note: text("note"),
+    actorId: text("actor_id")
+      .notNull()
+      .references(() => users.id),
+    createdAt: integer("created_at").notNull(),
+  },
+  (t) => [
+    index("kasbon_entries_customer_idx").on(t.customerId, t.createdAt),
+    index("kasbon_entries_store_idx").on(t.storeId, t.createdAt),
+    index("kasbon_entries_sale_idx").on(t.saleId),
+  ],
+);
+
+export type Customer = typeof customers.$inferSelect;
+export type KasbonEntry = typeof kasbonEntries.$inferSelect;
+export type KasbonKind = KasbonEntry["kind"];
+
 /** Skema Fase 3 (kasir & shift): shift, kas, penjualan, pembayaran (FR-12..FR-20). */
 
 export const shifts = sqliteTable(
@@ -194,7 +262,9 @@ export const shifts = sqliteTable(
     varianceIdr: integer("variance_idr"),
     /** JSON hitung pecahan {denominasi: jumlah lembar/koin} saat tutup. */
     denominationsJson: text("denominations_json"),
-    status: text("status", { enum: ["open", "closed"] }).notNull().default("open"),
+    status: text("status", { enum: ["open", "closed"] })
+      .notNull()
+      .default("open"),
     openedAt: integer("opened_at").notNull(),
     closedAt: integer("closed_at"),
   },
@@ -242,6 +312,8 @@ export const sales = sqliteTable(
     cashierId: text("cashier_id")
       .notNull()
       .references(() => users.id),
+    /** Pelanggan kasbon (Fase 4); wajib bila ada pembayaran metode kasbon. */
+    customerId: text("customer_id").references(() => customers.id),
     /** Idempoten: dibuat klien per percobaan checkout (FR-30 disiapkan). */
     clientTxnId: text("client_txn_id").notNull(),
     receiptNo: text("receipt_no").notNull(),
@@ -252,7 +324,14 @@ export const sales = sqliteTable(
     totalIdr: integer("total_idr").notNull(),
     /** Penyetuju diskon di atas batas (akun pemilik); null bila dalam batas. */
     discountApprovedBy: text("discount_approved_by").references(() => users.id),
-    status: text("status", { enum: ["completed", "void"] }).notNull().default("completed"),
+    status: text("status", { enum: ["completed", "void"] })
+      .notNull()
+      .default("completed"),
+    /** Jejak void (FR-26): kapan, alasan wajib, pelaku, penyetuju pemilik. */
+    voidedAt: integer("voided_at"),
+    voidReason: text("void_reason"),
+    voidedBy: text("voided_by").references(() => users.id),
+    voidApprovedBy: text("void_approved_by").references(() => users.id),
     createdAt: integer("created_at").notNull(),
   },
   (t) => [
